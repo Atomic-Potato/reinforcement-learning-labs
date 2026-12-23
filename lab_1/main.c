@@ -2,7 +2,7 @@
 // gcc main.c -o main -lm
 
 // TP1: OPTIMAL TRAFFIC ADMISSION CONTROL USING STOCHASTIC APPROXIMATIONS
-#define TASK 3  // 2: Decreasing step size
+#define TASK 4  // 2: Decreasing step size
 				// 3: Static step size
 				// 4: Decreasing step size and Polyak averaging
 
@@ -90,7 +90,7 @@ uint64_t generate_packets_count(void)
     return (k > 0.0) ? (uint64_t)k : 0;
 }
 
-// returns it in range [1, N]
+// returns in range [1, N]
 uint32_t get_packet_class(double probablity)
 {
 	double cummulative_probablity = 0.0;
@@ -111,9 +111,14 @@ int main()
 	uint64_t episode = 1;
 	double alpha = ((double)rand() / (double)RAND_MAX) * N;
 	printf("Alpha initialized to: %f | ~2.33 (optimal)\n", alpha);
+
+	double alphas_sum = alpha;
 	while(1)
 	{
 		printf("\n\n ---- EPISODE %ld ----\n", episode);
+		
+		double policy_alpha = alpha;
+		if (TASK == 4) policy_alpha = alphas_sum / episode; // Basically polyak averaging
 		
 		uint64_t packets = generate_packets_count();
 		printf("Packets: %ld\n", packets);
@@ -122,8 +127,9 @@ int main()
 		double rejected = 0.0;
 		for (int i=0; i < packets; i++)
 		{
-			double packet_class = get_packet_class(rand() / (RAND_MAX + 1.0));
-			double policy_result = apply_policy(packet_class, alpha);
+			double packet_probability = rand() / (RAND_MAX + 1.0);
+			double packet_class = get_packet_class(packet_probability);
+			double policy_result = apply_policy(packet_class, policy_alpha);
 			admitted += policy_result;
 			rejected += 1.0 - policy_result;
 		} 
@@ -132,10 +138,24 @@ int main()
 		double step_size = get_step_size(episode);
 		alpha = get_next_alpha(alpha, step_size, utilization_Z);
 		printf("Alpha updated to: %f | ~2.33 (optimal)\n", alpha);
-
+		if (TASK == 4) printf("Polyak alpha: %f\n", policy_alpha);
+			
+		alphas_sum += alpha;
 		episode++;
 	}
 	
 	return 0;
 }
+
+/*
+Note to self on Task 4:
+
+The polyak average does approach the optimal much faster,
+however there is a point where it overshoots it and the real alpha becomes more accurate
+but at least at that point it converges back and at least its in the area of the optimal.
+So maybe a hybrid solution could be more efficient where we turn off polyak averaging
+once the step size becomes too small.
+But as a general conclusion, even tho it is faster, our alpha keeps dancing around
+the optimal instead of heading to it in a staright line.
+*/
 
