@@ -116,10 +116,6 @@ int main()
 	while(1)
 	{
 		printf("\n\n ---- EPISODE %ld ----\n", episode);
-		
-		double policy_alpha = alpha;
-		if (TASK == 4) policy_alpha = alphas_sum / episode; // Basically polyak averaging
-		
 		uint64_t packets = generate_packets_count();
 		printf("Packets: %ld\n", packets);
 
@@ -129,7 +125,7 @@ int main()
 		{
 			double packet_probability = rand() / (RAND_MAX + 1.0);
 			double packet_class = get_packet_class(packet_probability);
-			double policy_result = apply_policy(packet_class, policy_alpha);
+			double policy_result = apply_policy(packet_class, alpha);
 			admitted += policy_result;
 			rejected += 1.0 - policy_result;
 		} 
@@ -138,7 +134,7 @@ int main()
 		double step_size = get_step_size(episode);
 		alpha = get_next_alpha(alpha, step_size, utilization_Z);
 		printf("Alpha updated to: %f | ~2.33 (optimal)\n", alpha);
-		if (TASK == 4) printf("Polyak alpha: %f\n", policy_alpha);
+		if (TASK == 4) printf("Polyak averaged alpha: %f\n", alphas_sum / episode);
 			
 		alphas_sum += alpha;
 		episode++;
@@ -150,12 +146,14 @@ int main()
 /*
 Note to self on Task 4:
 
-The polyak average does approach the optimal much faster,
-however there is a point where it overshoots it and the real alpha becomes more accurate
-but at least at that point it converges back and at least its in the area of the optimal.
-So maybe a hybrid solution could be more efficient where we turn off polyak averaging
-once the step size becomes too small.
-But as a general conclusion, even tho it is faster, our alpha keeps dancing around
-the optimal instead of heading to it in a staright line.
+From observing in my output, the real alpha converges much faster to the optimal.
+Meanwhile the average converges much slower to the optimal.
+The important distinction however can be seen if we plot the values, the real alpha
+would be much more chaotic, while the averaged one is much smoother.
+
+It also has come to my attention that you do not feed that averaged alpha back to the policy, so not:
+double policy_result = apply_policy(packet_class, alphas_sum / episode);
+instead we just log it. Otherwise we would have an overshooting behavior, where both the real and everaged
+alphas overshoot the optimal and get pulled back to it and so on.
 */
 
