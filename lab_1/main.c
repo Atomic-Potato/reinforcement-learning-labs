@@ -2,6 +2,9 @@
 // gcc main.c -o main -lm
 
 // TP1: OPTIMAL TRAFFIC ADMISSION CONTROL USING STOCHASTIC APPROXIMATIONS
+#define TASK 3  // 2: Decreasing step size
+				// 3: Static step size
+				// 4: Decreasing step size and Polyak averaging
 
 /*
 N : number of job classes 4 
@@ -25,7 +28,7 @@ p: distribution p = (1/3, 1/12, 1/4, 1/3)
 #define N 4 // number of job classes
 #define LAMBDA 100000 // packets per second
 #define c .5 // channel capacity factor
-#define EPSILON .1 // >= 0
+#define EPSILON .1 // >= 0 | is also epsilon_0 for decreasing step size
 #define GAMMA .55 // between (.5, 1]
 #define T .1 // window size in seconds
 
@@ -37,6 +40,12 @@ float p[N] = {1.0/3.0, 1.0/12.0, 1.0/4.0, 1.0/3.0}; // classes probablities
 double get_decreasing_step_size(uint64_t episode) // TASK 2 btw
 {
 	return EPSILON / pow(episode, GAMMA);
+}
+
+double get_step_size(uint64_t episode) // Task 3 btw
+{
+	if (TASK == 2 || TASK == 4) return get_decreasing_step_size(episode);
+	else return EPSILON;
 }
 
 double get_utilization_Z(double admitted, double rejected)
@@ -64,13 +73,17 @@ double apply_policy(int packet_class, double alpha)
 // SECTION END
 
 // SECTION START: Packets generation
-static double sample_standard_normal(void) {
+static double sample_standard_normal(void) 
+{
     double u1 = ((double)rand() + 1.0) / ((double)RAND_MAX + 2.0);
     double u2 = (double)rand() / ((double)RAND_MAX + 1.0);
     return sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
 }
 
-uint64_t generate_packets_count(void) {
+uint64_t generate_packets_count(void) 
+{
+	// I really dont get why we needed poisson distribution
+	// we could have just chose a random value in a range but eh whatever
     double mu = (double)LAMBDA * T;
     double z = sample_standard_normal();
     double k = round(mu + sqrt(mu) * z);
@@ -116,7 +129,7 @@ int main()
 		} 
 
 		double utilization_Z = get_utilization_Z(admitted, rejected);
-		double step_size = get_decreasing_step_size(episode);
+		double step_size = get_step_size(episode);
 		alpha = get_next_alpha(alpha, step_size, utilization_Z);
 		printf("Alpha updated to: %f | ~2.33 (optimal)\n", alpha);
 
