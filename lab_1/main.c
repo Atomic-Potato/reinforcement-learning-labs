@@ -1,0 +1,118 @@
+// COMPILING COMMAND:
+// gcc main.c -o main -lm
+
+// TP1: OPTIMAL TRAFFIC ADMISSION CONTROL USING STOCHASTIC APPROXIMATIONS
+
+/*
+N : number of job classes 4 
+r: job reward r = (100, 50, 10, 1) 
+λ: packet arrival rate 100000 pkts/s 
+c × λ: channel capacity c = 1/2 
+p: distribution p = (1/3, 1/12, 1/4, 1/3) 
+*/
+
+#include <stdlib.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <math.h>
+#include <time.h>
+
+#define MIN(a, b) (((a) < (b)) ? (a) : (b))
+#define MAX(a, b) (((a) > (b)) ? (a) : (b))
+
+#define N 4 // number of job classes
+#define LAMBDA 100000 // packets per second
+#define c .5 // channel capacity factor
+#define EPSILON .25 // >= 0
+#define GAMMA .55 // between (.5, 1]
+#define T .1 // window size in seconds
+
+int32_t r[N] = {100, 50, 10, 1}; // job rewards
+float p[N] = {1.0/3.0, 1.0/12.0, 1.0/4.0, 1.0/3.0}; // classes probablities
+													// NOTE: These probablities are invisible to the optimisation algo
+
+// SECTION START: Robbins-Monro algorithm
+double get_decreasing_step_size(uint64_t episode) // TASK 2 btw
+{
+	return EPSILON / pow(episode, GAMMA);
+}
+
+double get_utilization_Z(uint64_t admitted, uint64_t rejected)
+{
+	return (double)admitted / (admitted + rejected);
+}
+
+double get_next_alpha(double current_alpha, double step_size, double utilization_Z)
+{
+	double x = current_alpha + step_size * (c - utilization_Z);
+	return MIN(N, MAX(0, x));
+}
+
+// basically mu_j(alpha)
+double apply_policy(int packet_class, double alpha)
+{
+	if ((double)packet_class <= alpha)
+		return 1;
+	else if (packet_class <= ((int)alpha + 1))
+		return alpha - (int)alpha;
+	else
+		return 0;
+}
+// SECTION END
+
+// SECTION START: Packets generation
+uint64_t generate_packets_count()
+{
+	// for now im fixing the number of packets
+	return (uint64_t)(LAMBDA * T);
+}
+
+// returns it in range [1, N]
+uint32_t get_packet_class(double probablity)
+{
+	double cummulative_probablity = 0.0;
+	for(uint64_t i=0; i<N; i++)
+	{
+		cummulative_probablity += p[i];
+		if (probablity <= cummulative_probablity)
+			return i+1;
+	}
+	return N;
+}
+// SECTION END
+
+int main()
+{
+	srand(time(NULL)); // seeding our rand function
+
+	uint64_t episode = 1;
+	double alpha = ((double)rand() / (double)RAND_MAX) * N;
+	printf("Alpha initialized to: %f | ~2.33 (optimal)\n", alpha);
+	while(1)
+	{
+		printf("\n\n ---- EPISODE %ld ----\n", episode);
+		
+		int packets = generate_packets_count();
+		printf("Packets: %d\n", packets);
+
+		double admitted = 0.0;
+		double rejected = 0.0;
+		for (int i=0; i < packets; i++)
+		{
+			double packet_class = get_packet_class(rand() / (RAND_MAX + 1.0));
+			double policy_result = apply_policy(packet_class, alpha);
+			admitted += policy_result;
+			rejected += 1.0 - policy_result;
+		} 
+
+		double utilization_Z = get_utilization_Z(admitted, rejected);
+		double step_size = get_decreasing_step_size(episode);
+		alpha = get_next_alpha(alpha, step_size, utilization_Z);
+		printf("Alpha updated to: %f | ~2.33 (optimal)\n", alpha);
+
+		episode++;
+	}
+	
+	return 0;
+}
+
