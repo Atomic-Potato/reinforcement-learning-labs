@@ -25,6 +25,7 @@ p: distribution p = (1/3, 1/12, 1/4, 1/3)
 #define MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define MAX(a, b) (((a) > (b)) ? (a) : (b))
 
+#define MAX_EPISODES 30000
 #define N 4 // number of job classes
 #define LAMBDA 100000 // packets per second
 #define c .5 // channel capacity factor
@@ -106,13 +107,22 @@ uint32_t get_packet_class(double probablity)
 
 int main()
 {
+	// C CODE INITIALIZATION
 	srand(time(NULL)); // seeding our rand function
+	FILE *csv = fopen("ode_data.csv", "w");
+	if (!csv) {
+		perror("fopen");
+		return 1;
+	}
+	fprintf(csv, "episode,time_t,alpha,polyak_alpha,utilization_Z\n");
 
+	// ALGORITHM INITIALIZATION
 	uint64_t episode = 1;
 	double alpha = ((double)rand() / (double)RAND_MAX) * N;
 	printf("Alpha initialized to: %f | ~2.33 (optimal)\n", alpha);
 
 	double alphas_sum = alpha;
+	double time_t = 0.0;
 	while(1)
 	{
 		printf("\n\n ---- EPISODE %ld ----\n", episode);
@@ -134,12 +144,23 @@ int main()
 		double step_size = get_step_size(episode);
 		alpha = get_next_alpha(alpha, step_size, utilization_Z);
 		printf("Alpha updated to: %f | ~2.33 (optimal)\n", alpha);
-		if (TASK == 4) printf("Polyak averaged alpha: %f\n", alphas_sum / episode);
-			
+		double polyak_alpha = alphas_sum / episode;
+		if (TASK == 4) printf("Polyak averaged alpha: %f\n", polyak_alpha);
+		printf("Continuous ODE (time_t, alpha_t) = (%f, %f)\n", time_t, alpha);
+
+		fprintf(csv, "%llu,%.6f,%.6f,%.6f,%.6f\n",
+            (unsigned long long)episode, time_t, alpha, polyak_alpha, utilization_Z);
+
+		time_t += step_size;
 		alphas_sum += alpha;
 		episode++;
+
+		if (episode > MAX_EPISODES){
+			printf("\n --- TRAINING FINISHED --- \n");
+			break;
+		}
 	}
-	
+	fclose(csv);
 	return 0;
 }
 
