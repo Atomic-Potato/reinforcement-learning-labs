@@ -23,7 +23,7 @@ p: distribution p = (1/3, 1/12, 1/4, 1/3)
 #define N 4 // number of job classes
 #define LAMBDA 100000 // packets per second
 #define c .5 // channel capacity factor
-#define EPSILON .25 // >= 0
+#define EPSILON .1 // >= 0
 #define GAMMA .55 // between (.5, 1]
 #define T .1 // window size in seconds
 
@@ -37,9 +37,9 @@ double get_decreasing_step_size(uint64_t episode) // TASK 2 btw
 	return EPSILON / pow(episode, GAMMA);
 }
 
-double get_utilization_Z(uint64_t admitted, uint64_t rejected)
+double get_utilization_Z(double admitted, double rejected)
 {
-	return (double)admitted / (admitted + rejected);
+	return admitted / (admitted + rejected);
 }
 
 double get_next_alpha(double current_alpha, double step_size, double utilization_Z)
