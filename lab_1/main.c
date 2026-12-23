@@ -11,6 +11,8 @@ c × λ: channel capacity c = 1/2
 p: distribution p = (1/3, 1/12, 1/4, 1/3) 
 */
 
+// TODO: do the poisson distribution for the incoming packets
+
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -44,6 +46,7 @@ double get_utilization_Z(double admitted, double rejected)
 
 double get_next_alpha(double current_alpha, double step_size, double utilization_Z)
 {
+	// robbins-monro thingy
 	double x = current_alpha + step_size * (c - utilization_Z);
 	return MIN(N, MAX(0, x));
 }
@@ -61,10 +64,17 @@ double apply_policy(int packet_class, double alpha)
 // SECTION END
 
 // SECTION START: Packets generation
-uint64_t generate_packets_count()
-{
-	// for now im fixing the number of packets
-	return (uint64_t)(LAMBDA * T);
+static double sample_standard_normal(void) {
+    double u1 = ((double)rand() + 1.0) / ((double)RAND_MAX + 2.0);
+    double u2 = (double)rand() / ((double)RAND_MAX + 1.0);
+    return sqrt(-2.0 * log(u1)) * cos(2.0 * M_PI * u2);
+}
+
+uint64_t generate_packets_count(void) {
+    double mu = (double)LAMBDA * T;
+    double z = sample_standard_normal();
+    double k = round(mu + sqrt(mu) * z);
+    return (k > 0.0) ? (uint64_t)k : 0;
 }
 
 // returns it in range [1, N]
@@ -92,8 +102,8 @@ int main()
 	{
 		printf("\n\n ---- EPISODE %ld ----\n", episode);
 		
-		int packets = generate_packets_count();
-		printf("Packets: %d\n", packets);
+		uint64_t packets = generate_packets_count();
+		printf("Packets: %ld\n", packets);
 
 		double admitted = 0.0;
 		double rejected = 0.0;
