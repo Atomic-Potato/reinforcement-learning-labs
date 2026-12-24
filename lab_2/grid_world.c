@@ -9,23 +9,24 @@
 #include <unistd.h>
 
 #define ALGORITHM Q_LEARNING // check the algorithms enum below
-#define HAS_TRAPS 0
+#define HAS_TRAPS 1
 #define K 12	// World side length
 #define REWARD -1
 #define REWARD_TRAP -2*(K-1)
 #define REWARD_TERMINAL 2*(K-1)
 #define ESTIMATION_ACCURACY .1 // basically theta in the algorithm
-#define GAMMA .5 // (0,1]
+#define GAMMA .95 // (0,1] this may brake VALUE_ITERATION and SARSA if it is too low
 #define ALPHA .5 // (0,1]
 #define EPSILON .1 // [0,1] for epsilon greedy algorithms
-#define EPISODES 150 // Used in SARSA
+#define EPISODES 150 // Used in Temporal Difference and Monte Carlo
+#define MAX_STEPS 100 // Used in Monte Carlo
 
 #define MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define MAX(a, b) (((a) > (b)) ? (a) : (b))
 
 typedef struct {int x; int y;} Vector;
 typedef enum {NORTH, SOUTH, EAST, WEST} Direction; // Is also our actions
-typedef enum {POLICY_ITERATION, VALUE_ITERATION, SARSA, Q_LEARNING} Algorithm;
+typedef enum {POLICY_ITERATION, VALUE_ITERATION, SARSA, Q_LEARNING, MC_FIRST_VISIT, MC_EVERY_VISIT} Algorithm;
 
 const Vector DIRECTIONS[4] = {
 	[NORTH] = {0, 1},
@@ -33,12 +34,13 @@ const Vector DIRECTIONS[4] = {
     [SOUTH] = {0, -1},
     [WEST]  = {-1, 0}
 };
-const Vector TERMINAL_STATE = {K - 5, K - 8};
+const Vector TERMINAL_STATE = {K - 2, K - 2};
 const Vector START_STATE = {0, 0};
 
 double (*value_function)[K]; // V(s) value state function
 double (*action_function)[K][4]; // Q(s,a) action state function
 Direction (*policy_pi)[K];
+double (*returns)[K][2]; // used in Monte Carlo; 0: count 1: sum
 
 Vector vector_add(Vector v1, Vector v2)
 {
@@ -50,6 +52,12 @@ int vector_is_equal(Vector v1, Vector v2)
 	if (v1.x != v2.x) return 0;
 	if (v1.y != v2.y) return 0; 
 	return 1;
+}
+int is_state_trap(Vector state)
+{
+	return 
+		(0 <= state.x && state.x <= 7 && state.y == 3) 
+		|| (4 <= state.x && state.x <= 11 && state.y == 7);
 }
 
 void print_value_matrix()
@@ -88,6 +96,10 @@ void print_policy_matrix()
 			}
 			if (vector_is_equal(state, START_STATE)){
 				printf("S%c ", get_direction_symbol(policy_pi[i][j]));
+				continue;
+			}
+			if (is_state_trap(state)){
+				printf("xxx"); 
 				continue;
 			}
 			printf(" %c ", get_direction_symbol(policy_pi[i][j]));
@@ -134,6 +146,18 @@ Direction get_policy(Vector state)
 }
 // END SECTION
 
+void append_return(Vector state, double value)
+{
+	returns[state.y][state.x][0] += 1.0;
+	returns[state.y][state.x][1] += value;
+}
+double get_state_avg_returns(Vector state)
+{
+	double count = returns[state.y][state.x][0];
+	double sum = returns[state.y][state.x][1];
+	return sum/count;
+}
+
 Vector get_next_state_from_policy(Vector state)
 {
 	Vector direction = DIRECTIONS[get_policy(state)];
@@ -142,6 +166,8 @@ Vector get_next_state_from_policy(Vector state)
 
 int get_state_reward(Vector state)
 {
+	if (is_state_trap(state))
+		return REWARD_TRAP;
 	if (vector_is_equal(state, TERMINAL_STATE)) 
 		return REWARD_TERMINAL;
 	return REWARD;
@@ -278,10 +304,6 @@ void evaluate_temporal_difference()
 			clear_console();
 			printf("\n --- EPISODE %d STEP %d ---\n", episode, step);
 
-			// NOTE: Not specified in the Q_LEARNING algorithm, but must be done otherwise we get segmentation fault
-			if (!is_direction_valid(state, action))
-				action = get_random_direction_form_state(state);
-			
 			if (ALGORITHM == Q_LEARNING)
 				action = epsilon_greedy_action(state);
 			
@@ -314,11 +336,82 @@ void evaluate_temporal_difference()
 	}
 }
 
+// TODO: idk man i give up, idc anymore..
+void evaluate_monte_carlo()
+{
+	int episode = 1;
+	while(episode <= EPISODES)
+	{
+		// Generating episode
+		Vector state = START_STATE;
+		Direction action = get_policy(state);
+		int capacity = K*K;
+		Vector* episode_states = malloc(capacity * sizeof(Vector));
+		double* episode_rewards = malloc(capacity * sizeof(double));
+		int step = 0;
+		while(!vector_is_equal(state, TERMINAL_STATE)) // NOTE: fuking stoopid, im counting this would loop at least once
+		{
+			clear_console();
+			printf("\n --- EPISODE %d STEP %d ---\n", episode, step);
+			print_value_matrix();
+			print_policy_matrix();
+			
+			episode_states[step] = state;
+			Vector next_state = get_next_state_from_policy(state);
+			episode_rewards[step] = get_state_reward(next_state);
+			state = next_state;
+			step++;
+
+			if (step >= capacity)
+			{
+				capacity *= 2;
+				episode_states = realloc(episode_states, (size_t)capacity * sizeof(Vector));
+				episode_rewards = realloc(episode_rewards, (size_t)capacity * sizeof(double));
+			}
+
+			if (step >= MAX_STEPS) break;
+		}
+		step--;
+
+		double return_G = 0.0;
+		while (step>=0)
+		{
+			
+			
+			return_G = GAMMA*return_G + episode_rewards[step];
+			
+			int is_current_step_state_in_past_episode = 0; // its 12am and im tiered
+			int aux_step = step-1;
+			while(aux_step >= 0){
+				if (vector_is_equal(episode_states[step], episode_states[aux_step]))
+				{
+					is_current_step_state_in_past_episode = 1;
+					break;
+				}
+				aux_step--;
+			}
+
+			if (!is_current_step_state_in_past_episode)
+			{
+				append_return(episode_states[step], return_G);
+				set_value(episode_states[step], get_state_avg_returns(episode_states[step]));
+				// set_policy(episode_states[step], argmax(episode_states[step]));
+			}
+			step--;
+		}
+
+		free(episode_states);
+		free(episode_rewards);
+		episode++;
+	}
+}
+
 void initialize()
 {
 	value_function = malloc(sizeof(*value_function) * K);
 	action_function = malloc(sizeof(*action_function) * K);
 	policy_pi = malloc(sizeof(*policy_pi) * K);
+	returns = malloc(sizeof(*returns) * K);
 	
 	for (int i=0; i<K; i++)
 	{
@@ -335,6 +428,8 @@ void initialize()
 				else // you should randomize, but this works just as well
 					set_action(state, k, 0.0);
 			}
+			for(int k=0; k<2; k++)
+				returns[i][j][k] = 0.0;
 		}
 	}
 }
@@ -424,6 +519,12 @@ int main()
 	else if (ALGORITHM == SARSA || ALGORITHM == Q_LEARNING)
 	{
 		evaluate_temporal_difference();
+	}
+	else if (ALGORITHM == MC_FIRST_VISIT || ALGORITHM == MC_EVERY_VISIT)
+	{
+		printf("I didnt implement Monte Carlo. I was doing them but i rage quit..");
+		return 1;
+		evaluate_monte_carlo();
 	}
 	else
 	{
