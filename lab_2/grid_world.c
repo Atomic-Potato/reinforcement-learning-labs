@@ -1,12 +1,14 @@
 // compiling command:
 // gcc grid_world.c -o grid-world
+// compiling with debugging
+// gcc grid_world.c -o grid-world -O0 -g -fsanitize=address,undefined
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <unistd.h>
 
-#define ALGORITHM SARSA // check the algorithms enum below
+#define ALGORITHM Q_LEARNING // check the algorithms enum below
 #define HAS_TRAPS 0
 #define K 12	// World side length
 #define REWARD -1
@@ -23,7 +25,7 @@
 
 typedef struct {int x; int y;} Vector;
 typedef enum {NORTH, SOUTH, EAST, WEST} Direction; // Is also our actions
-typedef enum {POLICY_ITERATION, VALUE_ITERATION, SARSA} Algorithm;
+typedef enum {POLICY_ITERATION, VALUE_ITERATION, SARSA, Q_LEARNING} Algorithm;
 
 const Vector DIRECTIONS[4] = {
 	[NORTH] = {0, 1},
@@ -79,8 +81,13 @@ void print_policy_matrix()
 	{
 		for (int j=0; j<K; j++)
 		{
-			if (i == TERMINAL_STATE.y && j == TERMINAL_STATE.x){
+			Vector state = {j, i};
+			if (vector_is_equal(state, TERMINAL_STATE)){
 				printf(" T "); 
+				continue;
+			}
+			if (vector_is_equal(state, START_STATE)){
+				printf("S%c ", get_direction_symbol(policy_pi[i][j]));
 				continue;
 			}
 			printf(" %c ", get_direction_symbol(policy_pi[i][j]));
@@ -174,6 +181,20 @@ Direction get_random_direction_form_state(Vector state)
 	return random_direction;
 }
 
+int is_direction_valid(Vector state, Direction direction)
+{
+	int count = 0;
+	Direction* valids = get_valid_directions_from_state(state, &count);
+	for (int i=0; i< count; i++)
+	{
+		if (valids[i] == direction)
+		{
+			free(valids); return 1;
+		}
+	}
+	free(valids); return 0;
+}
+
 // Returns the direction/action from this state with the best value
 Direction argmax(Vector state)
 {
@@ -185,13 +206,14 @@ Direction argmax(Vector state)
 		exit(EXIT_FAILURE);
 	}
 
-	double max_value = ALGORITHM == SARSA ? get_action(state, valid_directions[0]) : -INFINITY;
+	double max_value = ALGORITHM == SARSA || ALGORITHM == Q_LEARNING? 
+		get_action(state, valid_directions[0]) : -INFINITY;
 	Direction max_direction = valid_directions[0];
 	for(int i=0; i<directions_count; i++)
 	{
 		Vector direction_state = vector_add(state, DIRECTIONS[valid_directions[i]]);
 		double direction_value; 
-		if (ALGORITHM == SARSA)
+		if (ALGORITHM == SARSA || ALGORITHM == Q_LEARNING)
 			direction_value = get_action(state, valid_directions[i]);
 		else
 			direction_value = get_state_reward(direction_state) + GAMMA * get_value(direction_state);
@@ -224,11 +246,16 @@ double max_value(Vector state)
 		exit(EXIT_FAILURE);
 	}
 
-	double max_value = -INFINITY;
+	double max_value = ALGORITHM == Q_LEARNING ? get_action(state, valid_directions[0]) : -INFINITY;
 	for(int i=0; i<directions_count; i++)
 	{
 		Vector direction_state = vector_add(state, DIRECTIONS[valid_directions[i]]);
-		double direction_value = get_state_reward(direction_state) + GAMMA * get_value(direction_state);
+		double direction_value;
+		if (ALGORITHM == Q_LEARNING)
+			direction_value = get_action(state, valid_directions[i]);
+		else
+			direction_value = get_state_reward(direction_state) + GAMMA * get_value(direction_state);
+		
 		if (direction_value > max_value)
 			max_value = direction_value;
 	}
@@ -236,33 +263,51 @@ double max_value(Vector state)
 	return max_value;
 }
 
-void evaluate_sarsa()
+void evaluate_temporal_difference()
 {
 	int episode = 1;
 	while(episode <= EPISODES)
 	{
 		Vector state = START_STATE;
-		Direction action = epsilon_greedy_action(state);
+		Direction action;
+		if (ALGORITHM == SARSA)
+			action = epsilon_greedy_action(state);
 		int step = 1;
 		while(!vector_is_equal(state, TERMINAL_STATE))
 		{
 			clear_console();
 			printf("\n --- EPISODE %d STEP %d ---\n", episode, step);
+
+			// NOTE: Not specified in the Q_LEARNING algorithm, but must be done otherwise we get segmentation fault
+			if (!is_direction_valid(state, action))
+				action = get_random_direction_form_state(state);
+			
+			if (ALGORITHM == Q_LEARNING)
+				action = epsilon_greedy_action(state);
 			
 			Vector next_state = vector_add(state, DIRECTIONS[action]);
 			int reward = get_state_reward(next_state);
 
 			Direction next_action = epsilon_greedy_action(next_state);
 			double action_value = get_action(state, action);
-			double next_action_value = get_action(next_state, next_action); 
-			set_action(state, action, 
-				action_value + ALPHA*(reward + GAMMA*next_action_value - action_value));
+			double new_action_value = action_value;
+			if (ALGORITHM == SARSA)
+			{
+				double next_action_value = get_action(next_state, next_action); 
+				new_action_value = action_value + ALPHA*(reward + GAMMA*next_action_value - action_value);
+			}
+			else if (ALGORITHM == Q_LEARNING)
+			{
+				new_action_value = action_value + ALPHA*(reward + GAMMA*max_value(next_state) - action_value);
+			}
+			set_action(state, action, new_action_value);
 			
 			set_policy(state, argmax(state));
 			print_policy_matrix();
 			
 			state = next_state;
-			action = next_action;
+			if (ALGORITHM == SARSA)
+				action = next_action;
 			step++;
 		}
 		episode++;
@@ -376,9 +421,9 @@ int main()
 		print_value_matrix();
 		print_policy_matrix();
 	}
-	else if (ALGORITHM == SARSA)
+	else if (ALGORITHM == SARSA || ALGORITHM == Q_LEARNING)
 	{
-		evaluate_sarsa();
+		evaluate_temporal_difference();
 	}
 	else
 	{
