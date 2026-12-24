@@ -1,23 +1,27 @@
+// compiling command:
+// gcc grid_world.c -o grid-world
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <unistd.h>
 
+#define ALGORITHM VALUE_ITERATION // check the algorithms enum below
 #define HAS_TRAPS 0
 #define K 12	// World side length
 #define REWARD -1
 #define REWARD_TRAP -2*(K-1)
 #define REWARD_TERMINAL 2*(K-1)
 #define ESTIMATION_ACCURACY .1 // basically theta in the algorithm
-#define GAMMA .5
+#define GAMMA .5 // (0,1]
 
 #define MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define MAX(a, b) (((a) > (b)) ? (a) : (b))
 
 typedef struct {int x; int y;} Vector;
 typedef enum {NORTH, SOUTH, EAST, WEST} Direction; // Is also our actions
+typedef enum {POLICY_ITERATION, VALUE_ITERATION} Algorithm;
 
-// NOTE: the y access is reversed in our case because of how we create the matrix
 const Vector DIRECTIONS[4] = {
 	[NORTH] = {0, 1},
     [EAST]  = {1, 0},
@@ -165,7 +169,6 @@ Direction argmax(Vector state)
 		exit(EXIT_FAILURE);
 	}
 
-	// TODO: FIX ARGMAX
 	double max_value = -INFINITY;
 	Direction max_direction = valid_directions[0];
 	for(int i=0; i<directions_count; i++)
@@ -180,6 +183,29 @@ Direction argmax(Vector state)
 	}
 	free(valid_directions);
 	return max_direction;
+}
+
+// Returns the max value from all directions
+double max_value(Vector state)
+{
+	int directions_count = 0;
+	Direction* valid_directions = get_valid_directions_from_state(state, &directions_count);
+	if (directions_count == 0)
+	{
+		fprintf(stderr, "ERROR_max: state(%d,%d) has no valid directions!", state.x, state.y);
+		exit(EXIT_FAILURE);
+	}
+
+	double max_value = -INFINITY;
+	for(int i=0; i<directions_count; i++)
+	{
+		Vector direction_state = vector_add(state, DIRECTIONS[valid_directions[i]]);
+		double direction_value = get_state_reward(direction_state) + GAMMA * get_value(direction_state);
+		if (direction_value > max_value)
+			max_value = direction_value;
+	}
+	free(valid_directions);
+	return max_value;
 }
 
 void initialize()
@@ -209,13 +235,19 @@ void evaluate()
 				Vector state = {j, i};
 				if (vector_is_equal(state, TERMINAL_STATE))
 					continue;
-				
-				double state_value = get_value(state);
-				Vector next_state = get_next_state_from_policy(state);
-				int reward = get_state_reward(next_state);
 
-				set_value(state, reward + GAMMA * get_value(next_state));
-				delta_error = MAX(delta_error, fabs(state_value - get_value(state)));
+				double old_state_value = get_value(state);
+				if (ALGORITHM == POLICY_ITERATION)
+				{
+					Vector next_state = get_next_state_from_policy(state);
+					int reward = get_state_reward(next_state);
+					set_value(state, reward + GAMMA * get_value(next_state));
+				}
+				else if (ALGORITHM == VALUE_ITERATION){
+					set_value(state, max_value(state));
+				}
+				
+				delta_error = MAX(delta_error, fabs(old_state_value - get_value(state)));
 			}
 		}
 	}while(delta_error >= ESTIMATION_ACCURACY);
@@ -242,23 +274,35 @@ int improve()
 
 int main()
 {
-	int episode = 1;
-	int is_optimal = 0;
 	printf("--- INITIALZING ---\n");
 	initialize();
 	print_value_matrix();
 	print_policy_matrix();
-	while (!is_optimal)
+
+	if (ALGORITHM == POLICY_ITERATION)
 	{
-		usleep(75 * 1000);
-		clear_console();
-		
-		if (episode % 1 == 0) printf("\n --- EPISODE %d ---\n", episode);
+		int episode = 1;
+		int is_optimal = 0;
+		while (!is_optimal)
+		{
+			Sleep(75 * 1000);
+			clear_console();
+			
+			if (episode % 1 == 0) printf("\n --- EPISODE %d ---\n", episode);
+			evaluate();
+			print_value_matrix();
+			is_optimal = improve();
+			print_policy_matrix();
+			episode++;
+		}
+	}
+	else if(ALGORITHM == VALUE_ITERATION) // you should notice that is much faster, like gawd dayum
+	{
 		evaluate();
+		improve();
+		clear_console();
 		print_value_matrix();
-		is_optimal = improve();
 		print_policy_matrix();
-		episode++;
 	}
 	
 	printf("\n--- OPTIMAL POLICY FOUND ---\n");
