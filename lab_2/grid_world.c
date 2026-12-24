@@ -6,7 +6,7 @@
 #include <math.h>
 #include <unistd.h>
 
-#define ALGORITHM VALUE_ITERATION // check the algorithms enum below
+#define ALGORITHM SARSA // check the algorithms enum below
 #define HAS_TRAPS 0
 #define K 12	// World side length
 #define REWARD -1
@@ -14,13 +14,16 @@
 #define REWARD_TERMINAL 2*(K-1)
 #define ESTIMATION_ACCURACY .1 // basically theta in the algorithm
 #define GAMMA .5 // (0,1]
+#define ALPHA .5 // (0,1]
+#define EPSILON .1 // [0,1] for epsilon greedy algorithms
+#define EPISODES 150 // Used in SARSA
 
 #define MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define MAX(a, b) (((a) > (b)) ? (a) : (b))
 
 typedef struct {int x; int y;} Vector;
 typedef enum {NORTH, SOUTH, EAST, WEST} Direction; // Is also our actions
-typedef enum {POLICY_ITERATION, VALUE_ITERATION} Algorithm;
+typedef enum {POLICY_ITERATION, VALUE_ITERATION, SARSA} Algorithm;
 
 const Vector DIRECTIONS[4] = {
 	[NORTH] = {0, 1},
@@ -29,8 +32,10 @@ const Vector DIRECTIONS[4] = {
     [WEST]  = {-1, 0}
 };
 const Vector TERMINAL_STATE = {K - 5, K - 8};
+const Vector START_STATE = {0, 0};
 
-double (*value_function)[K]; // V(s)
+double (*value_function)[K]; // V(s) value state function
+double (*action_function)[K][4]; // Q(s,a) action state function
 Direction (*policy_pi)[K];
 
 Vector vector_add(Vector v1, Vector v2)
@@ -93,6 +98,7 @@ void clear_console(void)
 #endif
 }
 
+// START SECTION: Getters and setters
 void set_value(Vector state, double value)
 {
 	value_function[state.y][state.x] = value;
@@ -102,18 +108,28 @@ double get_value(Vector state)
 	return value_function[state.y][state.x];
 }
 
-void set_action(Vector state, Direction action)
+void set_action(Vector state, Direction action, double value)
+{
+	action_function[state.y][state.x][action] = value;
+}
+double get_action(Vector state, Direction action)
+{
+	return action_function[state.y][state.x][action];
+}
+
+void set_policy(Vector state, Direction action)
 {
 	policy_pi[state.y][state.x] = action;
 }
-Direction get_action(Vector state)
+Direction get_policy(Vector state)
 {
 	return policy_pi[state.y][state.x];
 }
+// END SECTION
 
 Vector get_next_state_from_policy(Vector state)
 {
-	Vector direction = DIRECTIONS[get_action(state)];
+	Vector direction = DIRECTIONS[get_policy(state)];
 	return vector_add(state, direction);
 }
 
@@ -158,7 +174,7 @@ Direction get_random_direction_form_state(Vector state)
 	return random_direction;
 }
 
-// Returns the direction/action from this state with the best value 
+// Returns the direction/action from this state with the best value
 Direction argmax(Vector state)
 {
 	int directions_count = 0;
@@ -169,12 +185,16 @@ Direction argmax(Vector state)
 		exit(EXIT_FAILURE);
 	}
 
-	double max_value = -INFINITY;
+	double max_value = ALGORITHM == SARSA ? get_action(state, valid_directions[0]) : -INFINITY;
 	Direction max_direction = valid_directions[0];
 	for(int i=0; i<directions_count; i++)
 	{
 		Vector direction_state = vector_add(state, DIRECTIONS[valid_directions[i]]);
-		double direction_value = get_state_reward(direction_state) + GAMMA * get_value(direction_state);
+		double direction_value; 
+		if (ALGORITHM == SARSA)
+			direction_value = get_action(state, valid_directions[i]);
+		else
+			direction_value = get_state_reward(direction_state) + GAMMA * get_value(direction_state);
 		if (direction_value > max_value)
 		{
 			max_value = direction_value;
@@ -183,6 +203,14 @@ Direction argmax(Vector state)
 	}
 	free(valid_directions);
 	return max_direction;
+}
+
+Direction epsilon_greedy_action(Vector state)
+{
+	float p = ((float)rand()/(float)RAND_MAX);
+	if (p < EPSILON)
+		return get_random_direction_form_state(state);
+	return argmax(state);
 }
 
 // Returns the max value from all directions
@@ -208,17 +236,60 @@ double max_value(Vector state)
 	return max_value;
 }
 
+void evaluate_sarsa()
+{
+	int episode = 1;
+	while(episode <= EPISODES)
+	{
+		Vector state = START_STATE;
+		Direction action = epsilon_greedy_action(state);
+		int step = 1;
+		while(!vector_is_equal(state, TERMINAL_STATE))
+		{
+			clear_console();
+			printf("\n --- EPISODE %d STEP %d ---\n", episode, step);
+			
+			Vector next_state = vector_add(state, DIRECTIONS[action]);
+			int reward = get_state_reward(next_state);
+
+			Direction next_action = epsilon_greedy_action(next_state);
+			double action_value = get_action(state, action);
+			double next_action_value = get_action(next_state, next_action); 
+			set_action(state, action, 
+				action_value + ALPHA*(reward + GAMMA*next_action_value - action_value));
+			
+			set_policy(state, argmax(state));
+			print_policy_matrix();
+			
+			state = next_state;
+			action = next_action;
+			step++;
+		}
+		episode++;
+	}
+}
+
 void initialize()
 {
-	value_function = malloc(K*K * sizeof(double));
-	policy_pi = malloc(K*K * sizeof(Direction));
+	value_function = malloc(sizeof(*value_function) * K);
+	action_function = malloc(sizeof(*action_function) * K);
+	policy_pi = malloc(sizeof(*policy_pi) * K);
+	
 	for (int i=0; i<K; i++)
 	{
 		for (int j=0; j<K; j++)
 		{
 			Vector state = {j, i};
 			set_value(state, 0.0); // idk if i should randomize for now
-			set_action(state, get_random_direction_form_state(state));
+			set_policy(state, get_random_direction_form_state(state));
+			
+			for(int k=0; k<4; k++)
+			{
+				if (vector_is_equal(TERMINAL_STATE, state))
+					set_action(state, k, 0.0);
+				else // you should randomize, but this works just as well
+					set_action(state, k, 0.0);
+			}
 		}
 	}
 }
@@ -263,9 +334,9 @@ int improve()
 		for (int j=0; j<K; j++)
 		{
 			Vector state = {j, i};
-			Direction old_action = get_action(state);
-			set_action(state, argmax(state));
-			if (old_action != get_action(state))
+			Direction old_action = get_policy(state);
+			set_policy(state, argmax(state));
+			if (old_action != get_policy(state))
 				is_policy_stable = 0;
 		}
 	}
@@ -276,33 +347,43 @@ int main()
 {
 	printf("--- INITIALZING ---\n");
 	initialize();
-	print_value_matrix();
-	print_policy_matrix();
-
 	if (ALGORITHM == POLICY_ITERATION)
 	{
+		print_value_matrix();
+		print_policy_matrix();
+		
 		int episode = 1;
 		int is_optimal = 0;
 		while (!is_optimal)
 		{
-			Sleep(75 * 1000);
 			clear_console();
+			printf("\n --- EPISODE %d ---\n", episode);
 			
-			if (episode % 1 == 0) printf("\n --- EPISODE %d ---\n", episode);
-			evaluate();
-			print_value_matrix();
-			is_optimal = improve();
-			print_policy_matrix();
+			evaluate(); print_value_matrix();
+			is_optimal = improve(); print_policy_matrix();
 			episode++;
 		}
 	}
 	else if(ALGORITHM == VALUE_ITERATION) // you should notice that is much faster, like gawd dayum
 	{
+		print_value_matrix();
+		print_policy_matrix();
+		
 		evaluate();
 		improve();
+		
 		clear_console();
 		print_value_matrix();
 		print_policy_matrix();
+	}
+	else if (ALGORITHM == SARSA)
+	{
+		evaluate_sarsa();
+	}
+	else
+	{
+		printf("\nGiven policy not found! Terminating..\n");
+		return 1;
 	}
 	
 	printf("\n--- OPTIMAL POLICY FOUND ---\n");
